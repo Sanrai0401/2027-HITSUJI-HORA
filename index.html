@@ -1,0 +1,1599 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>未（ひつじ）―夜の神社―</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#080a0e;color:#eee;
+ font-family:"Yu Gothic",Meiryo,sans-serif;
+ display:flex;justify-content:center;align-items:center;
+ min-height:100vh;overflow:hidden
+}
+#game{
+ position:relative;width:min(960px,100vw);
+ aspect-ratio:16/10;background:#101722;
+ overflow:hidden;border:2px solid #303846
+}
+canvas{width:100%;height:100%;display:block;image-rendering:pixelated}
+#hud{
+ position:absolute;top:10px;left:14px;right:14px;
+ display:flex;justify-content:space-between;
+ pointer-events:none;font-size:13px;color:#eee;
+ text-shadow:1px 2px 4px #000;z-index:2
+}
+#message{
+ position:absolute;bottom:12px;left:3%;width:94%;
+ min-height:60px;padding:12px 16px;
+ background:rgba(5,8,13,.91);border:1px solid #59616d;
+ color:#f2eee6;font-size:15px;line-height:1.7;
+ white-space:pre-wrap;display:none;z-index:3
+}
+#overlay{
+ position:absolute;inset:0;background:rgba(0,0,0,.91);
+ display:flex;align-items:center;justify-content:center;
+ padding:22px;text-align:center;z-index:5
+}
+.panel{max-width:680px;width:100%}
+h1{font-size:clamp(25px,5vw,46px);letter-spacing:3px;color:#eee}
+.sub{color:#aab3c0;line-height:1.9}
+button{
+ background:#293442;color:white;border:1px solid #788493;
+ padding:11px 20px;margin:6px;font-size:15px;cursor:pointer
+}
+button:hover{background:#46566a}
+.small{font-size:12px;color:#aab3c0}
+#mobileControls{
+ display:none;
+ position:absolute;
+ left:0;right:0;bottom:12px;
+ z-index:4;
+ pointer-events:none;
+ align-items:flex-end;
+ justify-content:space-between;
+ padding:0 12px;
+ touch-action:none;
+ user-select:none;
+}
+#mobileControls button{
+ pointer-events:auto;
+ touch-action:none;
+ user-select:none;
+ -webkit-user-select:none;
+ margin:0;
+ padding:0;
+ background:rgba(25,35,47,.82);
+ border:1px solid rgba(220,230,240,.65);
+ color:#fff;
+ font-weight:bold;
+ box-shadow:0 2px 8px #0008;
+}
+.mobile-pad{
+ display:flex;
+ flex-direction:column;
+ align-items:center;
+ gap:5px;
+}
+.mobile-pad .move-btn{
+ width:48px;
+ height:48px;
+ border-radius:9px;
+ font-size:22px;
+}
+.mobile-middle{
+ display:flex;
+ gap:5px;
+}
+.mobile-actions{
+ display:flex;
+ flex-direction:column;
+ gap:8px;
+ align-items:flex-end;
+}
+.mobile-actions button{
+ min-width:82px;
+ min-height:43px;
+ padding:8px 10px;
+ border-radius:9px;
+ font-size:14px;
+}
+#mobileControls button:active{
+ background:rgba(105,125,145,.95);
+}
+@media (pointer:coarse),(max-width:700px){
+ #mobileControls{display:flex}
+ #hud{
+  font-size:10px;
+  top:6px;left:8px;right:8px;
+ }
+ #hud span:last-child{display:none}
+ #message{
+  bottom:128px;
+  font-size:13px;
+  min-height:48px;
+  padding:8px 10px;
+ }
+ #game{
+  width:min(100vw, calc((100vh - 12px)*1.6));
+ }
+}
+</style>
+</head>
+<body>
+<div id="game">
+<canvas id="c" width="960" height="600"></canvas>
+<div id="hud">
+ <span id="roomName">夜の神社</span>
+ <span>WASD / 矢印：移動　E：調べる　Q：メニュー</span>
+</div>
+<div id="message"></div>
+<div id="mobileControls" aria-label="スマホ操作">
+  <div class="mobile-pad">
+    <button type="button" class="move-btn" data-key="arrowup">▲</button>
+    <div class="mobile-middle">
+      <button type="button" class="move-btn" data-key="arrowleft">◀</button>
+      <button type="button" class="move-btn" data-key="arrowdown">▼</button>
+      <button type="button" class="move-btn" data-key="arrowright">▶</button>
+    </div>
+  </div>
+  <div class="mobile-actions">
+    <button type="button" id="mobileInteract">調べる</button>
+    <button type="button" id="mobileMenu">メニュー</button>
+  </div>
+</div>
+<div id="overlay">
+ <div class="panel" id="panel">
+  <h1>未（ひつじ）</h1>
+  <h2>―夜の神社―</h2>
+  <p class="sub">年の瀬。迷い込んだ神社から、羊は帰ることができるのか。</p>
+  <p class="sub">WASD / 矢印キー：移動<br>E：調べる・話す<br>Q：持ち物・セーブ</p>
+  <button id="startBtn">ゲームを始める</button>
+  <p class="small">ゲーム開始時に以前のセーブデータは初期化されます。</p>
+ </div>
+</div>
+</div>
+
+<script>
+(()=>{
+"use strict";
+
+const canvas=document.getElementById("c");
+const ctx=canvas.getContext("2d");
+const overlay=document.getElementById("overlay");
+const panel=document.getElementById("panel");
+const message=document.getElementById("message");
+const roomName=document.getElementById("roomName");
+const W=960,H=600;
+const SAVE_KEY="night_shrine_complete_2026_v4";
+
+let room="yard";
+let running=false,gameOver=false,ending=false;
+let keys={};
+let frame=0,steps=0,messageTimer=0;
+let inventory=[];
+let flags={
+ doorUnlocked:false,
+ safeOpened:false,
+ bellPlaced:false,
+ seal:false,
+ memoRead:false,
+ hammerFound:false
+};
+
+let hammerUses=0;
+let puzzleProgress=0;
+const correctStatues=["牛","馬","羊"];
+
+let player={x:480,y:350,dir:"down",speed:3};
+let monster={active:false,room:"yard",x:0,y:0};
+let monsterCooldown=0;
+
+let chaseStarted=false;
+let escapeDistance=0;
+let bossY=-500;
+let cameraY=0;
+
+let audio=null;
+let musicTimer=null;
+let audioMode="off";
+let soundEnabled=true;
+
+const WORLD_H=3900;
+const ESCAPE_START_Y=150;
+const EXIT_Y=3700;
+const STAIR_START=1800;
+const STAIR_END=2250;
+
+const roomNamesMap={
+ yard:"境内",
+ shrine:"社殿",
+ basement:"地下室",
+ outside:"森の中"
+};
+
+const yardObjects=[
+ {id:"east",x:770,y:340,w:45,h:60},
+ {id:"north",x:480,y:265,w:45,h:60},
+ {id:"west",x:190,y:340,w:45,h:60},
+ {id:"south",x:480,y:500,w:45,h:60},
+ {id:"stone",x:330,y:350,w:65,h:80},
+ {id:"safe",x:680,y:440,w:65,h:55},
+ {id:"shed",x:120,y:440,w:110,h:105},
+ {id:"shrineDoor",x:480,y:180,w:125,h:55},
+ {id:"torii",x:480,y:550,w:200,h:45}
+];
+
+const shrineObjects=[
+ {id:"diary",x:250,y:230,w:75,h:45},
+ {id:"box",x:700,y:260,w:80,h:65},
+ {id:"altar",x:480,y:200,w:125,h:75},
+ {id:"basementDoor",x:480,y:520,w:140,h:35},
+ {id:"shrineExit",x:480,y:575,w:150,h:25}
+];
+
+const basementObjects=[
+ {id:"wall",x:480,y:125,w:180,h:45},
+ {id:"memo",x:730,y:450,w:85,h:45},
+ {id:"hammer",x:225,y:450,w:75,h:45},
+ {id:"seal",x:480,y:205,w:145,h:75},
+ {id:"statue_牛",x:300,y:325,w:65,h:75},
+ {id:"statue_鼠",x:410,y:325,w:65,h:75},
+ {id:"statue_虎",x:520,y:325,w:65,h:75},
+ {id:"statue_兎",x:630,y:325,w:65,h:75},
+ {id:"statue_龍",x:300,y:425,w:65,h:75},
+ {id:"statue_蛇",x:410,y:425,w:65,h:75},
+ {id:"statue_馬",x:520,y:425,w:65,h:75},
+ {id:"statue_羊",x:630,y:425,w:65,h:75},
+ {id:"statue_猿",x:300,y:515,w:65,h:65},
+ {id:"statue_鳥",x:410,y:515,w:65,h:65},
+ {id:"statue_犬",x:520,y:515,w:65,h:65},
+ {id:"statue_猪",x:630,y:515,w:65,h:65},
+ {id:"basementExit",x:480,y:580,w:150,h:25}
+];
+
+function clamp(v,a,b){return Math.max(a,Math.min(b,v))}
+function say(t,ms=3500){
+ message.textContent=t;
+ message.style.display="block";
+ messageTimer=ms;
+}
+function has(id){return inventory.includes(id)}
+function addItem(id){if(!has(id))inventory.push(id)}
+function removeItem(id){inventory=inventory.filter(x=>x!==id)}
+function itemName(id){
+ return ({
+  key:"古びた鍵",
+  bell:"神社の鈴",
+  hammer:"古びたハンマー"
+ })[id]||id;
+}
+
+/* サウンド */
+
+function initAudio(){
+ if(audio)return;
+ const AC=window.AudioContext||window.webkitAudioContext;
+ if(!AC)return;
+ audio=new AC();
+}
+function tone(freq,duration,type="sine",volume=.06,delay=0){
+ if(!audio||!soundEnabled)return;
+ const osc=audio.createOscillator();
+ const gain=audio.createGain();
+ osc.type=type;
+ osc.frequency.value=freq;
+ const start=audio.currentTime+delay;
+ gain.gain.setValueAtTime(.0001,start);
+ gain.gain.exponentialRampToValueAtTime(volume,start+.04);
+ gain.gain.exponentialRampToValueAtTime(.0001,start+duration);
+ osc.connect(gain);
+ gain.connect(audio.destination);
+ osc.start(start);
+ osc.stop(start+duration+.05);
+}
+function noise(duration=.1,volume=.04){
+ if(!audio||!soundEnabled)return;
+ const length=Math.floor(audio.sampleRate*duration);
+ const buffer=audio.createBuffer(1,length,audio.sampleRate);
+ const data=buffer.getChannelData(0);
+ for(let i=0;i<length;i++)data[i]=Math.random()*2-1;
+ const src=audio.createBufferSource();
+ const gain=audio.createGain();
+ src.buffer=buffer;
+ gain.gain.value=volume;
+ src.connect(gain);
+ gain.connect(audio.destination);
+ src.start();
+}
+function sfx(name){
+ if(!audio)return;
+ if(name==="bell"){
+  tone(880,.9,"sine",.13);
+  tone(1320,1.1,"sine",.07,.08);
+  tone(1760,.65,"sine",.035,.16);
+ }
+ if(name==="unlock"){
+  tone(280,.15,"triangle",.09);
+  tone(420,.25,"triangle",.08,.15);
+  tone(620,.35,"triangle",.08,.32);
+ }
+ if(name==="door"){
+  noise(.25,.06);
+  tone(110,.35,"sawtooth",.035);
+ }
+ if(name==="step")noise(.035,.018);
+ if(name==="danger"){
+  tone(90,.8,"sawtooth",.09);
+  tone(65,1.1,"sawtooth",.06,.2);
+ }
+ if(name==="hit"){
+  noise(.35,.15);
+  tone(55,.45,"sawtooth",.12);
+ }
+ if(name==="hammer"){
+  tone(95,.12,"square",.12);
+  noise(.12,.1);
+ }
+ if(name==="success"){
+  tone(523,.4,"sine",.08);
+  tone(659,.4,"sine",.08,.2);
+  tone(784,.8,"sine",.08,.4);
+ }
+}
+function stopMusic(){
+ if(musicTimer){
+  clearInterval(musicTimer);
+  musicTimer=null;
+ }
+}
+function startAmbient(){
+ if(!audio||audioMode==="ambient")return;
+ stopMusic();
+ audioMode="ambient";
+ musicTimer=setInterval(()=>{
+  if(!running||audioMode!=="ambient")return;
+  tone(4200,.07,"sine",.008);
+  tone(3900,.08,"sine",.007,.13);
+  tone(4400,.06,"sine",.008,.29);
+  if(Math.random()<.25)tone(110,.8,"sine",.012);
+ },850);
+}
+function startMonsterMusic(){
+ if(!audio||audioMode==="monster")return;
+ stopMusic();
+ audioMode="monster";
+ musicTimer=setInterval(()=>{
+  if(!running||audioMode!=="monster")return;
+  tone(110,.45,"sawtooth",.035);
+  tone(82,.55,"sawtooth",.035,.2);
+ },700);
+}
+function startChaseMusic(){
+ if(!audio||audioMode==="chase")return;
+ stopMusic();
+ audioMode="chase";
+ musicTimer=setInterval(()=>{
+  if(!running||audioMode!=="chase")return;
+  tone(75,.35,"sawtooth",.045);
+  tone(95,.3,"sawtooth",.035,.2);
+  tone(150,.18,"triangle",.03,.4);
+  if(Math.random()<.45)noise(.12,.025);
+ },520);
+}
+function updateMusic(){
+ if(!audio)return;
+ if(chaseStarted)startChaseMusic();
+ else if(monster.active)startMonsterMusic();
+ else startAmbient();
+}
+
+/* 当たり判定 */
+
+function blocked(x,y){
+ if(x<28||x>932||y<28||y>572)return true;
+ let rects=[];
+
+ if(room==="yard"){
+  rects=[
+   [770,340,48,65],
+   [480,265,48,65],
+   [190,340,48,65],
+   [480,500,48,65],
+   [330,350,72,86],
+   [680,440,72,60],
+   [120,440,120,110],
+   [350,105,25,125],
+   [610,105,25,125],
+   [480,75,260,30],
+   [375,550,20,55],
+   [585,550,20,55]
+  ];
+ }
+ if(room==="shrine"){
+  rects=[
+   [250,230,80,50],
+   [700,260,85,70],
+   [480,200,130,80]
+  ];
+ }
+ if(room==="basement"){
+  rects=[
+   [480,125,185,48],
+   [480,205,150,78]
+  ];
+ }
+ for(const [cx,cy,w,h] of rects){
+  if(Math.abs(x-cx)<w/2+12&&Math.abs(y-cy)<h/2+12)return true;
+ }
+ return false;
+}
+function near(o){
+ return Math.abs(player.x-o.x)<o.w/2+48&&
+        Math.abs(player.y-o.y)<o.h/2+48;
+}
+function safeSpawn(){
+ const candidates=[
+  {x:480,y:350},{x:430,y:350},{x:530,y:350},
+  {x:480,y:400},{x:480,y:310},{x:430,y:400},
+  {x:530,y:400}
+ ];
+ for(const p of candidates)if(!blocked(p.x,p.y))return p;
+ return {x:480,y:350};
+}
+
+/* セーブ・ロード */
+
+function saveGame(){
+ const data={
+  room,player,inventory,flags,steps,monster,
+  monsterCooldown,chaseStarted,escapeDistance,bossY,cameraY,
+  hammerUses,puzzleProgress
+ };
+ try{
+  localStorage.setItem(SAVE_KEY,JSON.stringify(data));
+  say("セーブしました。");
+  sfx("unlock");
+ }catch(e){say("セーブに失敗しました。")}
+}
+function loadGame(){
+ let raw;
+ try{raw=localStorage.getItem(SAVE_KEY)}catch(e){return false}
+ if(!raw)return false;
+ try{
+  const d=JSON.parse(raw);
+  if(!d||!d.player||!d.flags)return false;
+
+  room=roomNamesMap[d.room]?d.room:"yard";
+  player={x:480,y:350,dir:"down",speed:3,...d.player};
+  inventory=Array.isArray(d.inventory)?d.inventory:[];
+  flags={
+   doorUnlocked:false,safeOpened:false,bellPlaced:false,
+   seal:false,memoRead:false,hammerFound:false,...d.flags
+  };
+
+  if(!flags.safeOpened){
+   flags.doorUnlocked=false;
+  }
+
+  steps=Number(d.steps)||0;
+  monster={active:false,room:"yard",x:0,y:0,...d.monster};
+  monsterCooldown=Math.max(0,Number(d.monsterCooldown)||0);
+  chaseStarted=!!d.chaseStarted;
+  escapeDistance=Number(d.escapeDistance)||0;
+  bossY=Number.isFinite(d.bossY)?d.bossY:-500;
+  cameraY=Number(d.cameraY)||0;
+  hammerUses=clamp(Number(d.hammerUses)||0,0,3);
+  puzzleProgress=clamp(Number(d.puzzleProgress)||0,0,3);
+
+  if(room!=="outside"&&blocked(player.x,player.y)){
+   const p=safeSpawn();
+   player.x=p.x;player.y=p.y;
+  }
+  if(room==="outside"){
+   player.x=clamp(player.x,390,570);
+   player.y=clamp(player.y,ESCAPE_START_Y,WORLD_H-80);
+  }
+
+  gameOver=false;
+  ending=false;
+  return true;
+ }catch(e){return false}
+}
+function resetGame(){
+ room="yard";
+ player={x:480,y:350,dir:"down",speed:3};
+ const p=safeSpawn();
+ player.x=p.x;player.y=p.y;
+
+ inventory=[];
+ flags={
+  doorUnlocked:false,safeOpened:false,bellPlaced:false,
+  seal:false,memoRead:false,hammerFound:false
+ };
+ hammerUses=0;
+ puzzleProgress=0;
+ steps=0;
+
+ monster={active:false,room:"yard",x:0,y:0};
+ monsterCooldown=0;
+
+ chaseStarted=false;
+ escapeDistance=0;
+ bossY=-500;
+ cameraY=0;
+
+ gameOver=false;
+ ending=false;
+}
+function continueAfterDeath(){
+ if(loadGame()){
+  running=true;
+  overlay.style.display="none";
+  say("最後にセーブした場所から再開した。");
+  updateMusic();
+ }else{
+  resetGame();
+  running=true;
+  overlay.style.display="none";
+  say("セーブデータがありません。最初からやり直します。");
+  updateMusic();
+ }
+}
+
+/* メニュー */
+
+function showMenu(){
+ running=false;
+ overlay.style.display="flex";
+ const items=inventory.length?inventory.map(itemName).join("・"):"持ち物はありません。";
+ panel.innerHTML=`
+  <h1>持ち物</h1>
+  <p class="sub">${items}</p>
+  <p class="sub">ハンマー残り使用回数：${hammerUses}回</p>
+  <button id="saveBtn">セーブする</button>
+  <button id="loadBtn">ロードする</button>
+  <button id="closeBtn">ゲームに戻る</button>
+  <p class="small">セーブデータはこのブラウザに保存されます。</p>
+ `;
+ document.getElementById("saveBtn").onclick=saveGame;
+ document.getElementById("loadBtn").onclick=()=>{
+  if(loadGame()){
+   overlay.style.display="none";
+   running=true;
+   say("セーブ地点から再開した。");
+   updateMusic();
+  }else say("セーブデータがありません。");
+ };
+ document.getElementById("closeBtn").onclick=()=>{
+  overlay.style.display="none";
+  running=true;
+  updateMusic();
+ };
+}
+
+/* 部屋の移動 */
+
+function enterRoom(next,x,y){
+ if(monster.active){
+  monster.active=false;
+  monsterCooldown=60*40;
+  say("化け物を振り切ったようだ……",2200);
+ }
+ room=next;
+ player.x=x;
+ player.y=y;
+ sfx("door");
+ updateMusic();
+}
+function startOutside(){
+ room="outside";
+ player.x=480;
+ player.y=ESCAPE_START_Y;
+ chaseStarted=false;
+ escapeDistance=0;
+ bossY=-500;
+ cameraY=0;
+ say("鳥居の外へ出た。\n静かな森の道が続いている。",3500);
+ updateMusic();
+}
+
+/* 調べる */
+
+function candidates(){
+ if(room==="yard")return yardObjects;
+ if(room==="shrine")return shrineObjects;
+ if(room==="basement")return basementObjects;
+ return [];
+}
+function interact(){
+ if(room==="outside"){
+  say("森の奥へ続く道がある。走って進もう。");
+  return;
+ }
+
+ const exits=[
+  "shrineDoor","shrineExit","basementDoor",
+  "basementExit","torii"
+ ];
+
+ const found=candidates()
+  .filter(o=>near(o))
+  .map(o=>({
+   o,
+   priority:exits.includes(o.id)?0:1,
+   distance:Math.hypot(player.x-o.x,player.y-o.y)
+  }))
+  .sort((a,b)=>a.priority-b.priority||a.distance-b.distance);
+
+ if(!found.length){
+  say("近くに調べられるものはない。",1200);
+  return;
+ }
+
+ const id=found[0].o.id;
+
+ if(room==="yard"){
+  if(id==="east"){say("東の灯籠。\n血で数字が刻まれている。「6」");return}
+  if(id==="north"){say("北の灯籠。\n血で数字が刻まれている。「2」");return}
+  if(id==="west"){say("西の灯籠。\n血で数字が刻まれている。「9」");return}
+  if(id==="south"){say("南の灯籠。\n血で数字が刻まれている。「4」");return}
+
+  if(id==="stone"){
+   say("石碑にはこう刻まれている。\n『東、北、西、南。その順に灯を読め』");
+   return;
+  }
+  if(id==="safe"){
+   if(flags.safeOpened){say("金庫の中は空だ。");return}
+   const code=prompt("金庫の暗証番号を入力してください。");
+   if(code===null)return;
+   if(code.trim()==="6294"){
+    flags.safeOpened=true;
+    addItem("key");
+    sfx("unlock");
+    say("カチリ。金庫が開いた。\n古びた鍵を手に入れた。");
+   }else say("違う。金庫は開かない。");
+   return;
+  }
+  if(id==="shed"){
+   if(monster.active&&monster.room==="yard"){
+    if(Math.random()<.7){
+     monster.active=false;
+     monsterCooldown=60*40;
+     say("息を殺して隠れた。\n化け物は気づかず通り過ぎた。");
+     updateMusic();
+    }else gameOverScreen();
+   }else say("物置の中は暗い。身を隠せそうだ。");
+   return;
+  }
+  if(id==="shrineDoor"){
+   if(!flags.safeOpened){
+    flags.doorUnlocked=false;
+    say("社殿の扉には鍵がかかっている。\nまずは金庫の鍵を探さなければ。");
+    return;
+   }
+
+   if(!flags.doorUnlocked){
+    if(!has("key")){
+     say("社殿の扉には鍵がかかっている。\n古びた鍵が必要だ。");
+     return;
+    }
+    removeItem("key");
+    flags.doorUnlocked=true;
+    sfx("unlock");
+    say("鍵を使った。社殿の扉が開いた。");
+   }
+   enterRoom("shrine",480,450);
+   return;
+  }
+  if(id==="torii"){
+   if(!flags.seal){
+    say("鳥居の向こうから冷たい風が吹いている。\nまだ何かが引き留めているようだ。");
+    return;
+   }
+   startOutside();
+   return;
+  }
+ }
+
+ if(room==="shrine"){
+  if(id==="diary"){
+   say("古い日記。\n『地下の封印は、神社の鈴を祭壇に置けば解ける』");
+   return;
+  }
+  if(id==="box"){
+   if(has("bell"))say("木箱の中は空だ。");
+   else{
+    addItem("bell");
+    sfx("unlock");
+    say("箱の中から神社の鈴を手に入れた。");
+   }
+   return;
+  }
+  if(id==="altar"){
+   if(!has("bell")){
+    say("祭壇には何かを置くくぼみがある。");
+    return;
+   }
+   removeItem("bell");
+   flags.bellPlaced=true;
+   sfx("bell");
+   say("鈴を祭壇に置いた。\nチリーン……。\n遠くで地下の扉が開く音がした。");
+   return;
+  }
+  if(id==="basementDoor"){
+   if(!flags.bellPlaced){
+    say("地下への扉は固く閉ざされている。");
+    return;
+   }
+   enterRoom("basement",480,450);
+   return;
+  }
+  if(id==="shrineExit"){
+   enterRoom("yard",480,215);
+   return;
+  }
+ }
+
+ if(room==="basement"){
+  if(id==="wall"){
+   say("壁には、かすれた文字が刻まれている。\n\n『奴らの中に裏切者がいる。』");
+   return;
+  }
+  if(id==="memo"){
+   flags.memoRead=true;
+   say("床に落ちていた古いメモ。\n\n『丑三つ時、幸運は終わり、永遠へと向かう。』\n\n何かの順番を示しているようだ。");
+   return;
+  }
+  if(id==="hammer"){
+   if(has("hammer")){
+    say("ハンマーはもう持っている。");
+    return;
+   }
+   addItem("hammer");
+   flags.hammerFound=true;
+   hammerUses=3;
+   sfx("unlock");
+   say("古びたハンマーを手に入れた。\n使えるのは3回だけだ。");
+   return;
+  }
+  if(id==="seal"){
+   if(flags.seal)say("封印はすでに解かれている。");
+   else say("封印はまだ解けていない。\n十二支の石像を正しい順番で壊さなければ。");
+   return;
+  }
+  if(id.startsWith("statue_")){
+   breakStatue(id.replace("statue_",""));
+   return;
+  }
+  if(id==="basementExit"){
+   enterRoom("shrine",480,450);
+   return;
+  }
+ }
+}
+
+function breakStatue(animal){
+ if(flags.seal){
+  say("石像はもう必要ない。");
+  return;
+ }
+ if(!has("hammer")){
+  say("石像は固く、素手では壊せそうにない。");
+  return;
+ }
+ if(!flags.memoRead){
+  say("石像の足元に、何か手掛かりがありそうだ。先にメモを読もう。");
+  return;
+ }
+ if(hammerUses<=0){
+  say("ハンマーはもう使えない……。");
+  return;
+ }
+
+ hammerUses--;
+ sfx("hammer");
+
+ const expected=correctStatues[puzzleProgress];
+
+ if(animal!==expected){
+  say("間違った石像を破壊してしまったようだ。\n\n地下室の闇から、無数の気配が湧き上がる……。",3000);
+  setTimeout(()=>{
+   if(!gameOver&&!ending)gameOverScreen("wrong");
+  },1400);
+  return;
+ }
+
+ puzzleProgress++;
+
+ if(puzzleProgress===1){
+  say("牛の石像が砕けた。\n残り2体……。");
+ }else if(puzzleProgress===2){
+  say("馬の石像が砕けた。\nあと1体……。");
+ }else{
+  flags.seal=true;
+  sfx("unlock");
+  say("羊の石像が砕けた。\n地下室に響いていた声が止まった。\n封印が解けた。鳥居の外へ進めそうだ。",5000);
+ }
+}
+
+/* 移動 */
+
+function move(){
+ let dx=0,dy=0;
+ if(keys.a||keys.arrowleft){dx=-1;player.dir="left"}
+ if(keys.d||keys.arrowright){dx=1;player.dir="right"}
+ if(keys.w||keys.arrowup){dy=-1;player.dir="up"}
+ if(keys.s||keys.arrowdown){dy=1;player.dir="down"}
+ if(dx===0&&dy===0)return;
+
+ if(dx!==0&&dy!==0){dx*=.7071;dy*=.7071}
+ const speed=player.speed;
+
+ if(room==="outside"){
+  if(player.y>=STAIR_START&&player.y<=STAIR_END){
+   player.x=480;
+   dx=0;
+  }else{
+   player.x=clamp(player.x+dx*speed,390,570);
+  }
+
+  player.y=clamp(player.y+dy*speed,ESCAPE_START_Y,WORLD_H-80);
+  escapeDistance=player.y-ESCAPE_START_Y;
+  return;
+ }
+
+ const nextX=player.x+dx*speed;
+ const nextY=player.y+dy*speed;
+
+ if(!blocked(nextX,player.y))player.x=nextX;
+ if(!blocked(player.x,nextY))player.y=nextY;
+
+ steps++;
+ if(steps%10===0)sfx("step");
+}
+
+/* 通常の化け物 */
+
+function updateMonster(){
+ if(monsterCooldown>0)monsterCooldown--;
+
+ if(!monster.active&&steps>=1200&&monsterCooldown<=0&&room!=="outside"){
+  monster.active=true;
+  monster.room=room;
+  monster.x=player.x;
+  monster.y=player.y-170;
+  say("遠くから、何かの足音が聞こえる……",3000);
+  sfx("danger");
+  updateMusic();
+ }
+
+ if(!monster.active||monster.room!==room)return;
+
+ const dx=player.x-monster.x;
+ const dy=player.y-monster.y;
+ const d=Math.hypot(dx,dy)||1;
+
+ monster.x+=dx/d*1.05;
+ monster.y+=dy/d*1.05;
+
+ if(d<27)gameOverScreen();
+}
+
+/* 最終逃走 */
+
+function escapeUpdate(){
+ if(room!=="outside")return;
+
+ if(!chaseStarted&&escapeDistance>=95){
+  chaseStarted=true;
+  bossY=player.y-520;
+  say("……ズズ……。\n上から、巨大な化け物が降りてくる。逃げろ！",3500);
+  sfx("danger");
+  startChaseMusic();
+ }
+
+ if(!chaseStarted)return;
+
+ bossY+=3.12;
+
+ if(player.y>=STAIR_START&&player.y<=STAIR_END){
+  player.x=480;
+ }
+
+ if(bossY>player.y-100){
+  gameOverScreen("caught");
+  return;
+ }
+
+ if(player.y>=EXIT_Y)win();
+}
+
+/* 終了 */
+
+function gameOverScreen(reason="caught"){
+ if(gameOver||ending)return;
+
+ gameOver=true;
+ running=false;
+ stopMusic();
+ sfx("hit");
+
+ overlay.style.display="flex";
+
+ let detail="あなたは暗闇に飲み込まれた。";
+ if(reason==="wrong"){
+  detail="間違った石像を破壊してしまったようだ。";
+ }
+
+ panel.innerHTML=`
+  <h1 style="color:#a33">捕まった。</h1>
+  <p class="sub">${detail}</p>
+  <p class="sub">まだ2026年に取り残されているようだ。</p>
+  <button id="retry">やり直す</button>
+  <button id="title">タイトルへ</button>
+ `;
+
+ document.getElementById("retry").onclick=continueAfterDeath;
+ document.getElementById("title").onclick=()=>location.reload();
+}
+function win(){
+ if(ending)return;
+
+ running=false;
+ ending=true;
+ stopMusic();
+ sfx("success");
+
+ overlay.style.display="flex";
+ panel.innerHTML=`
+  <h1 style="font-size:78px;color:#e5c56b">大吉</h1>
+  <h2>脱出成功</h2>
+  <p class="sub">本年もよい年になることを切に願っております。</p>
+  <p class="sub">あなたにとって、幸多き一年となりますように。</p>
+  <button id="endTitle">タイトルへ戻る</button>
+ `;
+ document.getElementById("endTitle").onclick=()=>location.reload();
+}
+
+/* 描画 */
+
+function rect(x,y,w,h,col){
+ ctx.fillStyle=col;
+ ctx.fillRect(x,y,w,h);
+}
+function txt(t,x,y,size=16,col="#eee"){
+ ctx.fillStyle=col;
+ ctx.font=`${size}px serif`;
+ ctx.fillText(t,x,y);
+}
+function drawYard(){
+ rect(0,0,W,H,"#26302b");
+ rect(0,0,W,135,"#0a111b");
+
+ for(let i=0;i<20;i++){
+  const x=i*53;
+  rect(x,90,65,190,"#101b19");
+  rect(x+8,70,48,75,"#142421");
+ }
+
+ rect(390,130,180,470,"#44463f");
+ for(let y=150;y<600;y+=55)rect(395,y,170,2,"#55564d");
+
+ rect(350,75,260,145,"#392d27");
+ rect(370,95,220,125,"#634936");
+
+ ctx.fillStyle="#17191d";
+ ctx.beginPath();
+ ctx.moveTo(315,100);
+ ctx.lineTo(480,22);
+ ctx.lineTo(645,100);
+ ctx.closePath();
+ ctx.fill();
+
+ rect(325,95,310,15,"#6b4935");
+ rect(380,105,23,115,"#38251e");
+ rect(557,105,23,115,"#38251e");
+ rect(420,125,120,95,"#171313");
+ rect(432,137,96,83,"#251b17");
+ rect(444,148,72,72,"#0d0c0c");
+
+ for(const [x,y] of [[770,340],[480,265],[190,340],[480,500]]){
+  rect(x-19,y-23,38,43,"#49443a");
+  rect(x-25,y-28,50,9,"#5d5648");
+  rect(x-13,y-8,26,23,"#d5a35a");
+  rect(x-20,y+20,40,9,"#554c40");
+  rect(x-7,y-5,14,16,"#f0b75c");
+ }
+
+ rect(298,310,65,80,"#565951");
+ rect(308,320,45,60,"#333b39");
+ rect(647,414,67,54,"#343e45");
+ rect(656,422,49,37,"#59616a");
+ rect(673,434,13,12,"#c3a66c");
+ rect(65,380,110,110,"#342e29");
+ rect(55,370,130,18,"#51483c");
+ rect(95,415,48,75,"#17191b");
+
+ rect(375,550,18,50,"#8c3028");
+ rect(567,550,18,50,"#8c3028");
+ rect(350,535,260,17,"#a13b30");
+ rect(365,560,230,10,"#762c27");
+}
+function drawShrine(){
+ rect(0,0,W,H,"#282321");
+ for(let y=40;y<580;y+=65)rect(0,y,W,2,"#3e342d");
+
+ rect(205,205,90,55,"#382c24");
+ txt("古い日記",215,238,15);
+
+ rect(640,225,120,80,"#42301f");
+ rect(655,240,90,50,"#6a4a2e");
+ txt("木箱",675,270,15);
+
+ rect(420,150,120,75,"#6b4d30");
+ rect(437,162,86,48,"#8b6940");
+ txt("祭壇",460,193,15);
+
+ rect(410,505,140,35,"#171313");
+ txt("地下への扉",420,495,13);
+
+ rect(0,0,200,600,"#211c19");
+ rect(760,0,200,600,"#211c19");
+}
+function drawBasement(){
+ rect(0,0,W,H,"#090b10");
+
+ for(let x=0;x<960;x+=80)rect(x,0,2,600,"#171d24");
+ for(let y=0;y<600;y+=70)rect(0,y,960,2,"#171d24");
+
+ rect(390,95,180,55,"#252a31");
+ txt("壁の文字",430,125,15,"#999");
+
+ ctx.strokeStyle=flags.seal?"#444":"#9d302e";
+ ctx.lineWidth=5;
+ ctx.beginPath();
+ ctx.arc(480,205,48,0,Math.PI*2);
+ ctx.stroke();
+
+ ctx.beginPath();
+ ctx.moveTo(445,170);
+ ctx.lineTo(515,240);
+ ctx.moveTo(515,170);
+ ctx.lineTo(445,240);
+ ctx.stroke();
+
+ txt(flags.seal?"封印解除":"封印",450,270,18,"#d7a29a");
+
+ const statues=[
+  ["鼠",410,325],["牛",300,325],["虎",520,325],["兎",630,325],
+  ["龍",300,425],["蛇",410,425],["馬",520,425],["羊",630,425],
+  ["猿",300,515],["鳥",410,515],["犬",520,515],["猪",630,515]
+ ];
+
+ for(const [name,x,y] of statues){
+  const broken=
+   (name==="牛"&&puzzleProgress>=1)||
+   (name==="馬"&&puzzleProgress>=2)||
+   (name==="羊"&&puzzleProgress>=3);
+
+  if(broken){
+   rect(x-22,y-10,44,20,"#292929");
+   rect(x-15,y+8,12,8,"#555");
+   rect(x+7,y+4,15,9,"#444");
+  }else{
+   rect(x-23,y-25,46,50,"#55534d");
+   rect(x-18,y-20,36,40,"#777064");
+
+   ctx.fillStyle="#252321";
+   ctx.beginPath();
+   ctx.arc(x,y-13,9,0,Math.PI*2);
+   ctx.fill();
+
+   txt(name,x-8,y+12,15,"#e1d6c2");
+  }
+ }
+
+ if(!has("hammer")){
+  rect(190,435,70,12,"#765438");
+  rect(205,420,13,40,"#9b9b91");
+  txt("ハンマー",180,480,13);
+ }
+
+ rect(690,430,80,42,"#c5b99b");
+ rect(700,438,60,2,"#665d50");
+ rect(700,446,52,2,"#665d50");
+ rect(700,454,57,2,"#665d50");
+ txt("メモ",710,490,13,"#ddd");
+
+ rect(410,570,140,15,"#171313");
+ txt("出口",455,560,12);
+}
+
+/* 羊の描画 */
+
+function drawSheep(x,y){
+ const dir=player.dir||"down";
+ ctx.save();
+ ctx.translate(Math.round(x),Math.round(y));
+
+ ctx.fillStyle="rgba(0,0,0,.38)";
+ ctx.beginPath();
+ ctx.ellipse(0,19,19,7,0,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle="#d8d5cb";
+ ctx.beginPath();
+ ctx.ellipse(0,1,17,19,0,0,Math.PI*2);
+ ctx.fill();
+
+ const wool=[
+  [-11,-10],[-2,-15],[8,-11],[14,-3],
+  [12,8],[4,14],[-7,13],[-14,5]
+ ];
+ for(const [wx,wy] of wool){
+  ctx.fillStyle="#eeeae0";
+  ctx.beginPath();
+  ctx.arc(wx,wy,6.5,0,Math.PI*2);
+  ctx.fill();
+ }
+ ctx.fillStyle="#c9c5bb";
+ ctx.fillRect(-8,-3,16,13);
+
+ if(dir==="down"){
+  ctx.fillStyle="#c9a98e";
+  ctx.beginPath();
+  ctx.ellipse(0,1,10,13,0,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#b58e78";
+  ctx.beginPath();
+  ctx.ellipse(-12,-5,5,3,-.5,0,Math.PI*2);
+  ctx.ellipse(12,-5,5,3,.5,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#17151a";
+  ctx.fillRect(-5,-2,3,4);
+  ctx.fillRect(3,-2,3,4);
+  ctx.fillStyle="#4b302a";
+  ctx.fillRect(-2,5,4,3);
+  ctx.fillStyle="#f2e5d9";
+  ctx.fillRect(-3,9,6,1);
+ }else if(dir==="up"){
+  ctx.fillStyle="#e9e4d9";
+  ctx.beginPath();
+  ctx.arc(0,1,7,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#eeeae0";
+  ctx.beginPath();
+  ctx.arc(0,17,4,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#f5f0e6";
+  ctx.beginPath();
+  ctx.arc(-5,-10,6,0,Math.PI*2);
+  ctx.arc(4,-11,6,0,Math.PI*2);
+  ctx.fill();
+ }else{
+  const facingLeft=dir==="left";
+  const sign=facingLeft?-1:1;
+
+  ctx.fillStyle="#c9a98e";
+  ctx.beginPath();
+  ctx.ellipse(sign*10,0,9,11,0,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#b58e78";
+  ctx.beginPath();
+  ctx.ellipse(sign*17,3,4,3,0,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#b58e78";
+  ctx.beginPath();
+  ctx.ellipse(sign*7,-12,5,3,-.4,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#17151a";
+  ctx.fillRect(sign*12-1,-3,3,4);
+
+  ctx.fillStyle="#4b3a32";
+  ctx.fillRect(-10,13,5,9);
+  ctx.fillRect(5,13,5,9);
+ }
+
+ if(dir==="down"||dir==="up"){
+  ctx.fillStyle="#51423a";
+  ctx.fillRect(-10,14,5,8);
+  ctx.fillRect(5,14,5,8);
+ }
+
+ ctx.restore();
+}
+
+/* 通常時の化け物 */
+
+function drawMonster(){
+ ctx.save();
+ ctx.translate(monster.x,monster.y);
+
+ ctx.fillStyle="rgba(0,0,0,.5)";
+ ctx.beginPath();
+ ctx.ellipse(0,45,35,9,0,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle="#030304";
+ ctx.beginPath();
+ ctx.moveTo(-12,-36);
+ ctx.lineTo(11,-38);
+ ctx.lineTo(17,-17);
+ ctx.lineTo(14,25);
+ ctx.lineTo(9,48);
+ ctx.lineTo(2,50);
+ ctx.lineTo(-2,27);
+ ctx.lineTo(-12,48);
+ ctx.lineTo(-19,45);
+ ctx.lineTo(-15,12);
+ ctx.closePath();
+ ctx.fill();
+
+ ctx.beginPath();
+ ctx.moveTo(-12,-23);
+ ctx.lineTo(-25,-17);
+ ctx.lineTo(-34,19);
+ ctx.lineTo(-31,39);
+ ctx.lineTo(-25,38);
+ ctx.lineTo(-22,18);
+ ctx.lineTo(-14,1);
+ ctx.fill();
+
+ ctx.beginPath();
+ ctx.moveTo(12,-23);
+ ctx.lineTo(25,-17);
+ ctx.lineTo(34,20);
+ ctx.lineTo(31,41);
+ ctx.lineTo(25,40);
+ ctx.lineTo(22,18);
+ ctx.lineTo(14,1);
+ ctx.fill();
+
+ ctx.strokeStyle="#020203";
+ ctx.lineWidth=3;
+ for(let i=0;i<3;i++){
+  ctx.beginPath();
+  ctx.moveTo(-29+i*3,35);
+  ctx.lineTo(-34+i*5,48);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(29-i*3,36);
+  ctx.lineTo(34-i*5,49);
+  ctx.stroke();
+ }
+
+ ctx.fillStyle="#020203";
+ ctx.beginPath();
+ ctx.ellipse(0,-27,16,19,-.1,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillRect(-12,-44,5,7);
+ ctx.fillRect(8,-45,5,8);
+
+ ctx.fillStyle="#790000";
+ ctx.fillRect(-9,-31,5,3);
+ ctx.fillRect(4,-31,5,3);
+
+ ctx.fillStyle="#160205";
+ ctx.beginPath();
+ ctx.moveTo(-11,-20);
+ ctx.lineTo(12,-22);
+ ctx.lineTo(10,-11);
+ ctx.lineTo(-8,-10);
+ ctx.closePath();
+ ctx.fill();
+
+ ctx.fillStyle="#d7d0c8";
+ for(let i=0;i<5;i++)ctx.fillRect(-8+i*4,-20,2,5);
+
+ ctx.restore();
+}
+
+/* 巨大化したラスボス */
+
+function drawBoss(){
+ const sy=bossY-cameraY;
+ ctx.save();
+ ctx.translate(480,sy);
+
+ ctx.fillStyle="#020203";
+ ctx.beginPath();
+ ctx.moveTo(-65,-160);
+ ctx.lineTo(55,-170);
+ ctx.lineTo(82,-70);
+ ctx.lineTo(70,125);
+ ctx.lineTo(45,210);
+ ctx.lineTo(15,200);
+ ctx.lineTo(4,90);
+ ctx.lineTo(-25,205);
+ ctx.lineTo(-55,195);
+ ctx.lineTo(-48,75);
+ ctx.closePath();
+ ctx.fill();
+
+ ctx.beginPath();
+ ctx.moveTo(-55,-95);
+ ctx.lineTo(-105,-80);
+ ctx.lineTo(-125,60);
+ ctx.lineTo(-113,130);
+ ctx.lineTo(-95,125);
+ ctx.lineTo(-91,55);
+ ctx.lineTo(-45,-15);
+ ctx.fill();
+
+ ctx.beginPath();
+ ctx.moveTo(55,-95);
+ ctx.lineTo(105,-80);
+ ctx.lineTo(125,60);
+ ctx.lineTo(113,130);
+ ctx.lineTo(95,125);
+ ctx.lineTo(91,55);
+ ctx.lineTo(45,-15);
+ ctx.fill();
+
+ ctx.strokeStyle="#020203";
+ ctx.lineWidth=8;
+ for(let i=0;i<4;i++){
+  ctx.beginPath();
+  ctx.moveTo(-111+i*5,118);
+  ctx.lineTo(-125+i*8,155);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(111-i*5,118);
+  ctx.lineTo(125-i*8,155);
+  ctx.stroke();
+ }
+
+ ctx.fillStyle="#050506";
+ ctx.beginPath();
+ ctx.ellipse(0,-155,53,70,0,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle="#850000";
+ ctx.fillRect(-30,-170,19,9);
+ ctx.fillRect(11,-170,19,9);
+
+ ctx.fillStyle="#210207";
+ ctx.beginPath();
+ ctx.moveTo(-36,-135);
+ ctx.lineTo(37,-139);
+ ctx.lineTo(31,-112);
+ ctx.lineTo(-29,-111);
+ ctx.closePath();
+ ctx.fill();
+
+ ctx.fillStyle="#ddd";
+ for(let i=0;i<9;i++)ctx.fillRect(-30+i*7,-136,4,12);
+
+ ctx.restore();
+}
+
+/* 縦長の森 */
+
+function drawOutside(){
+ cameraY=clamp(player.y-390,0,WORLD_H-H);
+
+ rect(0,0,W,H,"#0a111b");
+
+ const start=Math.floor(cameraY/150)*150;
+
+ for(let y=start-150;y<cameraY+H+200;y+=150){
+  for(let i=0;i<10;i++){
+   const x=i*105+(i%2)*25;
+   const sy=y-cameraY;
+   rect(x,sy,60,140,"#14221d");
+   rect(x+8,sy-20,44,65,"#1a2b22");
+  }
+ }
+
+ rect(390,0,180,H,"#33362f");
+
+ for(let y=start-100;y<cameraY+H+100;y+=70){
+  rect(395,y-cameraY,170,3,"#45483e");
+ }
+
+ if(STAIR_START>cameraY-100&&STAIR_START<cameraY+H+100){
+  const sy=STAIR_START-cameraY;
+
+  rect(390,sy,180,STAIR_END-STAIR_START,"#514c43");
+
+  for(let y=sy+20;y<sy+(STAIR_END-STAIR_START);y+=35){
+   rect(390,y,180,5,"#777064");
+  }
+
+  rect(370,sy,12,STAIR_END-STAIR_START,"#211c18");
+  rect(578,sy,12,STAIR_END-STAIR_START,"#211c18");
+
+  for(let y=sy;y<sy+(STAIR_END-STAIR_START);y+=45){
+   rect(360,y,22,7,"#786b58");
+   rect(578,y,22,7,"#786b58");
+  }
+
+  txt("森の奥の階段",400,sy-10,17,"#d2c7ad");
+ }
+
+ for(let y=start-100;y<cameraY+H+100;y+=80){
+  if(y>=STAIR_START&&y<=STAIR_END)continue;
+  rect(382,y-cameraY,8,55,"#29251f");
+  rect(570,y-cameraY,8,55,"#29251f");
+ }
+
+ if(EXIT_Y>cameraY-150&&EXIT_Y<cameraY+H+150){
+  const sy=EXIT_Y-cameraY;
+
+  rect(270,sy-80,420,150,"#403b2f");
+  rect(300,sy-55,360,110,"#806443");
+  rect(340,sy-35,280,90,"#b08a57");
+
+  txt("村の入口",420,sy-95,25,"#f2dcae");
+
+  rect(430,sy-25,100,95,"#24231e");
+ }
+
+ if(chaseStarted){
+  rect(0,0,W,28,"rgba(0,0,0,.7)");
+  txt("逃げろ",435,20,14,"#c9c9c9");
+  drawBoss();
+ }
+}
+
+function draw(){
+ ctx.clearRect(0,0,W,H);
+
+ if(room==="yard")drawYard();
+ if(room==="shrine")drawShrine();
+ if(room==="basement")drawBasement();
+
+ if(room==="outside"){
+  drawOutside();
+  drawSheep(player.x,player.y-cameraY);
+ }else{
+  drawSheep(player.x,player.y);
+ }
+
+ if(monster.active&&monster.room===room)drawMonster();
+
+ roomName.textContent=roomNamesMap[room]||room;
+}
+
+/* メインループ */
+
+function loop(){
+ requestAnimationFrame(loop);
+ if(!running)return;
+
+ frame++;
+
+ if(room==="outside"){
+  move();
+  escapeUpdate();
+ }else{
+  updateMonster();
+  move();
+ }
+
+ if(!running)return;
+
+ if(messageTimer>0){
+  messageTimer-=16.7;
+  if(messageTimer<=0)message.style.display="none";
+ }
+
+ draw();
+}
+loop();
+
+/* キー操作 */
+
+window.addEventListener("keydown",e=>{
+ const k=e.key.toLowerCase();
+
+ if(["arrowup","arrowdown","arrowleft","arrowright"," "].includes(k)){
+  e.preventDefault();
+ }
+
+ keys[k]=true;
+
+ if(k==="e"&&running)interact();
+ if(k==="q"&&running)showMenu();
+});
+
+window.addEventListener("keyup",e=>{
+ keys[e.key.toLowerCase()]=false;
+});
+window.addEventListener("blur",()=>{
+ keys={};
+});
+
+/* スマートフォン操作 */
+const mobileControls=document.getElementById("mobileControls");
+const mobileMoveButtons=mobileControls.querySelectorAll(".move-btn");
+
+function releaseMobileKeys(){
+ mobileMoveButtons.forEach(btn=>{
+  const key=btn.dataset.key;
+  if(key)keys[key]=false;
+ });
+}
+
+mobileMoveButtons.forEach(btn=>{
+ const key=btn.dataset.key;
+
+ const down=e=>{
+  e.preventDefault();
+  if(!running)return;
+  keys[key]=true;
+  try{btn.setPointerCapture(e.pointerId)}catch(err){}
+ };
+
+ const up=e=>{
+  e.preventDefault();
+  keys[key]=false;
+  try{
+   if(btn.hasPointerCapture(e.pointerId)){
+    btn.releasePointerCapture(e.pointerId);
+   }
+  }catch(err){}
+ };
+
+ btn.addEventListener("pointerdown",down);
+ btn.addEventListener("pointerup",up);
+ btn.addEventListener("pointercancel",up);
+ btn.addEventListener("lostpointercapture",()=>{
+  keys[key]=false;
+ });
+});
+
+window.addEventListener("pointerup",releaseMobileKeys);
+window.addEventListener("blur",releaseMobileKeys);
+
+document.getElementById("mobileInteract").addEventListener("click",()=>{
+ if(running)interact();
+});
+
+document.getElementById("mobileMenu").addEventListener("click",()=>{
+ if(running)showMenu();
+});
+
+/* スタート */
+
+document.getElementById("startBtn").onclick=async()=>{
+ initAudio();
+
+ if(audio&&audio.state==="suspended"){
+  await audio.resume();
+ }
+
+ // 以前のセーブデータをすべて削除
+ try{
+  localStorage.removeItem(SAVE_KEY);
+ }catch(e){
+  console.error("セーブデータの削除に失敗しました。",e);
+ }
+
+ // ゲームの状態を完全に初期化
+ resetGame();
+
+ // ゲーム開始
+ message.style.display="none";
+ overlay.style.display="none";
+ running=true;
+
+ say("目を覚ますと、見知らぬ神社にいた。");
+
+ updateMusic();
+};
+
+})();
+</script>
+</body>
+</html>
